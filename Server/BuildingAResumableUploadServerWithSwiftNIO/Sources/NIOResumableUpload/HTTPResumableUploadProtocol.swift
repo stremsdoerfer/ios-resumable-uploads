@@ -8,10 +8,10 @@ Helpers to generate and parse resumable upload HTTP messages.
 import HTTPTypes
 import StructuredFieldValues
 
-/// Implements `draft-ietf-httpbis-resumable-upload-01` internet-draft.
+/// Implements `draft-ietf-httpbis-resumable-upload-05` internet-draft (interop version 6).
 ///
 /// Draft document:
-/// https://datatracker.ietf.org/doc/draft-ietf-httpbis-resumable-upload/01/
+/// https://datatracker.ietf.org/doc/draft-ietf-httpbis-resumable-upload/05/
 enum HTTPResumableUploadProtocol {
     private static let currentInteropVersion = "6"
 
@@ -25,7 +25,7 @@ enum HTTPResumableUploadProtocol {
     static func offsetRetrievingResponse(offset: Int64, complete: Bool) -> HTTPResponse {
         var response = HTTPResponse(status: .noContent)
         response.headerFields[.uploadDraftInteropVersion] = currentInteropVersion
-        response.headerFields.uploadIncomplete = !complete
+        response.headerFields.uploadComplete = complete
         response.headerFields.uploadOffset = offset
         response.headerFields[.cacheControl] = "no-store"
         return response
@@ -40,7 +40,7 @@ enum HTTPResumableUploadProtocol {
         if forUploadCreation {
             response.headerFields[.location] = context.origin + resumePath
         }
-        response.headerFields.uploadIncomplete = true
+        response.headerFields.uploadComplete = false
         response.headerFields.uploadOffset = offset
         return response
     }
@@ -61,7 +61,7 @@ enum HTTPResumableUploadProtocol {
     static func conflictResponse(offset: Int64, complete: Bool) -> HTTPResponse {
         var response = HTTPResponse(status: .conflict)
         response.headerFields[.uploadDraftInteropVersion] = currentInteropVersion
-        response.headerFields.uploadIncomplete = !complete
+        response.headerFields.uploadComplete = complete
         response.headerFields.uploadOffset = offset
         response.headerFields[.contentLength] = "0"
         return response
@@ -76,7 +76,7 @@ enum HTTPResumableUploadProtocol {
 
     enum RequestType {
         case notSupported
-        case uploadCreation(complete: Bool, contentLength: Int64?)
+        case uploadCreation(complete: Bool, contentLength: Int64?, uploadLength: Int64?)
         case offsetRetrieving
         case uploadAppending(offset: Int64, complete: Bool, contentLength: Int64?)
         case uploadCancellation
@@ -87,9 +87,10 @@ enum HTTPResumableUploadProtocol {
         if request.headerFields[.uploadDraftInteropVersion] != currentInteropVersion {
             return .notSupported
         }
-        let complete = request.headerFields.uploadIncomplete.map { !$0 }
+        let complete = request.headerFields.uploadComplete
         let offset = request.headerFields.uploadOffset
         let contentLength = request.headerFields[.contentLength].flatMap(Int64.init)
+        let uploadLength = request.headerFields.uploadLength
         if let path = request.path, context.isResumption(path: path) {
             switch request.method {
             case .head:
@@ -99,6 +100,9 @@ enum HTTPResumableUploadProtocol {
                 return .offsetRetrieving
             case .patch:
                 guard let offset else {
+                    return .invalid
+                }
+                guard request.headerFields[.contentType] == "application/partial-upload" else {
                     return .invalid
                 }
                 return .uploadAppending(offset: offset, complete: complete ?? true, contentLength: contentLength)
@@ -115,7 +119,7 @@ enum HTTPResumableUploadProtocol {
                 if let offset, offset != 0 {
                     return .invalid
                 }
-                return .uploadCreation(complete: complete, contentLength: contentLength)
+                return .uploadCreation(complete: complete, contentLength: contentLength, uploadLength: uploadLength)
             } else {
                 return .notSupported
             }
@@ -124,7 +128,7 @@ enum HTTPResumableUploadProtocol {
 
     static func stripRequest(_ request: HTTPRequest) -> HTTPRequest {
         var strippedRequest = request
-        strippedRequest.headerFields[.uploadIncomplete] = nil
+        strippedRequest.headerFields[.uploadComplete] = nil
         strippedRequest.headerFields[.uploadOffset] = nil
         return strippedRequest
     }
@@ -139,7 +143,7 @@ enum HTTPResumableUploadProtocol {
         if forUploadCreation {
             finalResponse.headerFields[.location] = context.origin + resumePath
         }
-        finalResponse.headerFields.uploadIncomplete = false
+        finalResponse.headerFields.uploadComplete = true
         finalResponse.headerFields.uploadOffset = offset
         return finalResponse
     }
@@ -147,23 +151,24 @@ enum HTTPResumableUploadProtocol {
 
 private extension HTTPField.Name {
     static let uploadDraftInteropVersion = Self("Upload-Draft-Interop-Version")!
-    static let uploadIncomplete = Self("Upload-Incomplete")!
+    static let uploadComplete = Self("Upload-Complete")!
     static let uploadOffset = Self("Upload-Offset")!
+    static let uploadLength = Self("Upload-Length")!
 }
 
 private extension HTTPFields {
-    private struct UploadIncompleteFieldValue: StructuredFieldValue {
+    private struct UploadCompleteFieldValue: StructuredFieldValue {
         static var structuredFieldType: StructuredFieldValues.StructuredFieldType { .item }
         var item: Bool
     }
 
-    var uploadIncomplete: Bool? {
+    var uploadComplete: Bool? {
         get {
-            guard let headerValue = self[.uploadIncomplete] else {
+            guard let headerValue = self[.uploadComplete] else {
                 return nil
             }
             do {
-                let value = try StructuredFieldValueDecoder().decode(UploadIncompleteFieldValue.self, from: Array(headerValue.utf8))
+                let value = try StructuredFieldValueDecoder().decode(UploadCompleteFieldValue.self, from: Array(headerValue.utf8))
                 return value.item
             } catch {
                 return nil
@@ -172,10 +177,10 @@ private extension HTTPFields {
 
         set {
             if let newValue {
-                let value = String(decoding: try! StructuredFieldValueEncoder().encode(UploadIncompleteFieldValue(item: newValue)), as: UTF8.self)
-                self[.uploadIncomplete] = value
+                let value = String(decoding: try! StructuredFieldValueEncoder().encode(UploadCompleteFieldValue(item: newValue)), as: UTF8.self)
+                self[.uploadComplete] = value
             } else {
-                self[.uploadIncomplete] = nil
+                self[.uploadComplete] = nil
             }
         }
     }
@@ -204,6 +209,34 @@ private extension HTTPFields {
                 self[.uploadOffset] = value
             } else {
                 self[.uploadOffset] = nil
+            }
+        }
+    }
+
+    private struct UploadLengthFieldValue: StructuredFieldValue {
+        static var structuredFieldType: StructuredFieldValues.StructuredFieldType { .item }
+        var item: Int64
+    }
+
+    var uploadLength: Int64? {
+        get {
+            guard let headerValue = self[.uploadLength] else {
+                return nil
+            }
+            do {
+                let value = try StructuredFieldValueDecoder().decode(UploadLengthFieldValue.self, from: Array(headerValue.utf8))
+                return value.item
+            } catch {
+                return nil
+            }
+        }
+
+        set {
+            if let newValue {
+                let value = String(decoding: try! StructuredFieldValueEncoder().encode(UploadLengthFieldValue(item: newValue)), as: UTF8.self)
+                self[.uploadLength] = value
+            } else {
+                self[.uploadLength] = nil
             }
         }
     }

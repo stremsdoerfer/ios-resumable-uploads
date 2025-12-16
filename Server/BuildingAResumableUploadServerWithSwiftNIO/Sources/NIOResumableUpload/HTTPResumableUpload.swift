@@ -195,10 +195,10 @@ extension HTTPResumableUpload {
         case .notSupported:
             let channel = self.createChannel(handler: handler, parent: channel)
             channel.receive(.head(request))
-        case .uploadCreation(let complete, let contentLength):
+        case .uploadCreation(let complete, let contentLength, let uploadLength):
             self.requestIsCreation = true
             self.requestIsComplete = complete
-            self.uploadSize = contentLength
+            self.uploadSize = uploadLength ?? contentLength
             let resumePath = self.context.startUpload(self)
             self.resumePath = resumePath
 

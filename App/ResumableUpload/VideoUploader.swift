@@ -28,14 +28,36 @@ class VideoUploader: NSObject {
     func uploadVideo(fileURL: URL) {
         print("[Uploader] Starting upload for file: \(fileURL.lastPathComponent)")
 
+        // Copy file to Documents directory before uploading
+        let localURL: URL
+        do {
+            let documentsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            let uniqueName = "\(UUID().uuidString)_\(fileURL.lastPathComponent)"
+            localURL = documentsDir.appendingPathComponent(uniqueName)
+            if FileManager.default.fileExists(atPath: localURL.path) {
+                try FileManager.default.removeItem(at: localURL)
+            }
+            try FileManager.default.copyItem(at: fileURL, to: localURL)
+            print("[Uploader] Copied file to: \(localURL.path)")
+        } catch {
+            print("[Uploader] Failed to copy file: \(error)")
+            statusMessage = "Error: \(error.localizedDescription)"
+            return
+        }
+
         // Configure the request with resumable upload headers
         // Note: Upload creation goes to /upload, resumption goes to /uploads/{token}
         let serverURL = URL(string: "https://localhost:3000/upload")!
         var request = URLRequest(url: serverURL)
         request.httpMethod = "POST"
-//        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue("6", forHTTPHeaderField: "Upload-Draft-Interop-Version")
         request.setValue("?0", forHTTPHeaderField: "Upload-Incomplete")
+        request.setValue("?1", forHTTPHeaderField: "Upload-Complete")
+
+        // Set Upload-Length to signal the total upload size (draft-05)
+        if let fileSize = try? FileManager.default.attributesOfItem(atPath: localURL.path)[.size] as? Int64 {
+            request.setValue("\(fileSize)", forHTTPHeaderField: "Upload-Length")
+        }
 
         print("[Uploader] Creating upload task to: \(serverURL)")
         print("[Uploader] Request method: \(request.httpMethod ?? "unknown")")
@@ -47,9 +69,9 @@ class VideoUploader: NSObject {
         isUploading = true
         statusMessage = "Starting upload..."
 
-        uploadTask = urlSession.uploadTask(with: request, fromFile: fileURL)
+        uploadTask = urlSession.uploadTask(with: request, fromFile: localURL)
         uploadTask?.delegate = self
-        uploadTask?.taskDescription = fileURL.lastPathComponent
+        uploadTask?.taskDescription = localURL.lastPathComponent
         print("[Uploader] Upload task created with ID: \(uploadTask?.taskIdentifier ?? -1)")
 
         uploadTask?.resume()
