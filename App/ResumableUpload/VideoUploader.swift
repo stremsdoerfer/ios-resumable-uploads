@@ -50,14 +50,14 @@ class VideoUploader: NSObject {
         let serverURL = URL(string: "https://localhost:3000/upload")!
         var request = URLRequest(url: serverURL)
         request.httpMethod = "POST"
-        request.setValue("6", forHTTPHeaderField: "Upload-Draft-Interop-Version")
-        request.setValue("?0", forHTTPHeaderField: "Upload-Incomplete")
-        request.setValue("?1", forHTTPHeaderField: "Upload-Complete")
 
-        // Set Upload-Length to signal the total upload size (draft-05)
-        if let fileSize = try? FileManager.default.attributesOfItem(atPath: localURL.path)[.size] as? Int64 {
-            request.setValue("\(fileSize)", forHTTPHeaderField: "Upload-Length")
-        }
+      // Not setting http header fields, these are set automatically and Resume data will be nil if any is set
+//        request.setValue("6", forHTTPHeaderField: "Upload-Draft-Interop-Version")
+//        request.setValue("?0", forHTTPHeaderField: "Upload-Incomplete")
+//        request.setValue("?1", forHTTPHeaderField: "Upload-Complete")
+//        if let fileSize = try? FileManager.default.attributesOfItem(atPath: localURL.path)[.size] as? Int64 {
+//            request.setValue("\(fileSize)", forHTTPHeaderField: "Upload-Length")
+//        }
 
         print("[Uploader] Creating upload task to: \(serverURL)")
         print("[Uploader] Request method: \(request.httpMethod ?? "unknown")")
